@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Money Tracker</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#f4f6f3;--card:#fff;--ink:#17201a;--mute:#5d6a61;--line:#dde3dc;--acc:#1f6f4a;--on:#fff;--bad:#a93a2c}
+@media (prefers-color-scheme:dark){:root{--bg:#111512;--card:#1a201c;--ink:#e8eee9;--mute:#9aa89e;--line:#2c352f;--acc:#6fc79a;--on:#0d1a12;--bad:#f08a7b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 10px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;width:100%;min-width:0}
+button{cursor:pointer}button.main{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:600}
+button.sm{width:auto;padding:4px 10px;font-size:14px}
+form{display:grid;gap:8px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.tot{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center}
+.tot b{display:block;font-size:17px;overflow-wrap:anywhere}
+.mute{color:var(--mute);font-size:14px}.bad{color:var(--bad)}.good{color:var(--acc)}
+.item{padding:10px 0;border-top:1px solid var(--line)}
+.bar{height:8px;background:var(--line);border-radius:8px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;background:var(--acc)}
+</style>
+</head>
+<body>
+<main>
+<h1>Money Tracker</h1>
+<div class="mute" id="status" role="status">Loading your data…</div>
+
+<select id="view" aria-label="Show money for"><option value="all">All money</option><option value="p">Personal</option><option value="c">Consultancy</option></select>
+
+<section>
+<div class="row"><h2>Month</h2><input type="month" id="month" style="width:auto"></div>
+<div class="tot">
+<div><span class="mute">Income</span><b class="good" id="tin">₹0</b></div>
+<div><span class="mute">Expenses</span><b class="bad" id="tout">₹0</b></div>
+<div><span class="mute">Savings</span><b id="tsave">₹0</b></div>
+<div><span class="mute">Investment</span><b id="tinv">₹0</b></div>
+<div><span class="mute">Left</span><b id="tbal">₹0</b></div>
+</div>
+</section>
+
+<section><h2>Monthly budget limit</h2><div id="budget"></div>
+<form id="bf" style="margin-top:10px">
+<select id="bacct" aria-label="Budget for"><option value="p">Personal</option><option value="c">Consultancy</option></select>
+<input id="blimit" type="number" inputmode="decimal" min="0" step="1" placeholder="Limit per month (₹), 0 removes it" aria-label="Monthly limit" required>
+<button class="main" disabled>Set limit</button>
+</form>
+</section>
+
+<section>
+<h2>Add entry</h2>
+<form id="txf">
+<select id="acct" aria-label="Account"><option value="p">Personal</option><option value="c">Consultancy</option></select>
+<select id="type" aria-label="Type"><option value="out">Expense</option><option value="save">Savings</option><option value="inv">Investment</option><option value="in">Income</option><option value="move">Move consultancy → personal</option></select>
+<input id="amt" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Amount (₹)" aria-label="Amount" required>
+<select id="cat" aria-label="Category"></select>
+<input id="date" type="date" aria-label="Date" required>
+<input id="note" placeholder="Note (optional)" aria-label="Note" maxlength="80">
+<button class="main" disabled>Save entry</button>
+</form>
+</section>
+
+<section><h2>Spending by category</h2><div id="cats"></div></section>
+
+<section>
+<h2>Savings goals</h2>
+<div id="goals"></div>
+<form id="gf" style="margin-top:10px">
+<input id="gname" placeholder="Goal name" aria-label="Goal name" maxlength="50" required>
+<input id="gtarget" type="number" inputmode="decimal" min="1" placeholder="Target (₹)" aria-label="Target" required>
+<button class="main" disabled>Add goal</button>
+</form>
+</section>
+
+<section><h2>Entries</h2><div id="list"></div></section>
+
+<section><h2>Backup</h2><button type="button" id="backup">Download backup</button>
+<button type="button" id="excel" style="margin-top:8px">Download for Excel (.csv)</button>
+<p class="mute">Restore from a backup file:</p><input type="file" id="restore" accept=".json,application/json"></section>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+const CATS={out:["Food","Rent","Travel","Bills","Health","Study / Work","Shopping","Family","Other"],in:["Salary / Stipend","Freelance","Business","Gift","Other"],cin:["Client fees","Other"],cout:["Software","Data / Tools","Internet / Phone","Travel","Tax","Other"],move:["Transfer to personal"],save:["Bank savings","Recurring deposit","Emergency fund","Other"],inv:["Mutual fund / SIP","Fixed deposit","Stocks","Gold","PPF / NPS","Other"]};
+const money=n=>(n<0?"−":"")+"₹"+Math.abs(n).toLocaleString("en-IN",{maximumFractionDigits:2});
+let tx=[],goals=[],limits=[],store;
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+function fillCats(){const t=$("type").value;if(t==="move")$("acct").value="c";$("acct").disabled=t==="move";$("cat").replaceChildren(...CATS[($("acct").value==="c"&&CATS["c"+t])?"c"+t:t].map(c=>new Option(c,c)))}
+$("type").onchange=$("acct").onchange=fillCats;
+$("view").onchange=()=>{if($("view").value!=="all"){$("acct").value=$("view").value;if($("type").value==="move"&&$("view").value==="p")$("type").value="out";fillCats()}render()};
+// How an entry counts in the chosen view. A transfer is neither income nor spending overall.
+const kind=(t,v)=>t.type==="move"?(v==="p"?"in":v==="c"?"out":""):(v==="all"||(t.acct||"p")===v?t.type:"");fillCats();
+$("date").value=today();$("month").value=today().slice(0,7);
+$("month").onchange=render;
+
+function delBtn(fn){const b=el("button","sm","Delete");b.type="button";b.onclick=()=>{if(b.dataset.ok)run(fn);else{b.dataset.ok=1;b.textContent="Tap again";setTimeout(()=>{delete b.dataset.ok;b.textContent="Delete"},3000)}};return b}
+async function run(fn){try{await fn();return true}catch(e){$("status").textContent="Couldn't save. Check your connection and try again.";return false}}
+function bar(p){const b=el("div","bar"),i=el("i");i.style.width=Math.min(100,p)+"%";b.append(i);return b}
+
+function render(){
+const m=$("month").value,v=$("view").value,rows=tx.filter(t=>t.date.startsWith(m)&&(kind(t,v)||(v==="all"&&t.type==="move"))).sort((a,b)=>b.date.localeCompare(a.date));
+const sum=k=>rows.filter(t=>kind(t,v)===k).reduce((s,t)=>s+t.amt,0),i=sum("in"),o=sum("out"),sv=sum("save"),iv=sum("inv"),left=i-o-sv-iv;$("tsave").textContent=money(sv);$("tinv").textContent=money(iv);
+$("tin").textContent=money(i);$("tout").textContent=money(o);$("tbal").textContent=money(left);$("tbal").className=left<0?"bad":"";
+const by={};rows.filter(t=>kind(t,v)==="out").forEach(t=>by[t.cat]=(by[t.cat]||0)+t.amt);
+const cats=Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([c,v])=>{const d=el("div"),r=el("div","row");r.append(el("span","",c),el("span","",money(v)));d.append(r,bar(v/o*100));return d});
+$("cats").replaceChildren(...(cats.length?cats:[el("div","mute","No expenses this month.")]));
+const lim=[["p","Personal"],["c","Consultancy"]].filter(([a])=>v==="all"||v===a).map(([a,name])=>{const L=limits.find(x=>x.id===a)?.limit,d=el("div","item");
+const spent=tx.filter(t=>t.date.startsWith(m)&&t.type==="out"&&(t.acct||"p")===a).reduce((s,t)=>s+t.amt,0);
+if(!L){d.append(el("div","mute",name+": no limit set"));return d}
+const h=el("div","row");h.append(el("b","",name),el("span","",money(spent)+" of "+money(L)));
+const b=bar(spent/L*100);if(spent>L)b.firstChild.style.background="var(--bad)";
+d.append(h,b,el("div",spent>L?"bad":"mute",spent>L?"Over by "+money(spent-L):money(L-spent)+" left"+(spent>=0.8*L?" (80% or more used)":"")));return d});
+$("budget").replaceChildren(...lim);
+const items=rows.map(t=>{const d=el("div","item row"),l=el("div");l.append(el("div","",t.cat+(t.note?" · "+t.note:"")),el("div","mute",t.date+" · "+(t.type==="move"?"Between accounts":t.acct==="c"?"Consultancy":"Personal")));const r=el("div","row");r.append(el("b",kind(t,v)==="in"?"good":kind(t,v)==="out"?"bad":"",(kind(t,v)==="in"?"+":kind(t,v)==="out"?"−":t.type==="move"?"⇄ ":"→ ")+money(t.amt)),delBtn(()=>store.del("tx",t.id)));d.append(l,r);return d});
+$("list").replaceChildren(...(items.length?items:[el("div","mute","Nothing recorded for this month.")]));
+const gs=goals.map(g=>{const d=el("div","item"),h=el("div","row");h.append(el("b","",g.name),delBtn(()=>store.del("goals",g.id)));const p=g.saved/g.target*100;
+const r=el("div","row"),n=el("input");n.type="number";n.inputMode="decimal";n.placeholder="Add savings (₹)";n.setAttribute("aria-label","Add savings to "+g.name);
+const b=el("button","sm","Add");b.type="button";b.onclick=()=>{const v=+n.value;if(v)run(()=>store.put("goals",g.id,{name:g.name,target:g.target,saved:Math.max(0,g.saved+v)}))};
+r.append(n,b);d.append(h,el("div","mute",money(g.saved)+" of "+money(g.target)+" ("+Math.floor(p)+"%)"),bar(p),r);return d});
+$("goals").replaceChildren(...(gs.length?gs:[el("div","mute","No goals yet.")]));
+}
+
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+$("txf").onsubmit=async e=>{e.preventDefault();const t={acct:$("acct").value,type:$("type").value,amt:+$("amt").value,cat:$("cat").value,date:$("date").value,note:$("note").value.trim()};
+if(await run(()=>store.put("tx",newId(),t))){$("amt").value="";$("note").value="";$("month").value=t.date.slice(0,7);render()}};
+$("bf").onsubmit=async e=>{e.preventDefault();const a=$("bacct").value,n=+$("blimit").value;if(await run(()=>n?store.put("limits",a,{limit:n}):store.del("limits",a)))$("blimit").value=""};
+$("gf").onsubmit=async e=>{e.preventDefault();const g={name:$("gname").value.trim(),target:+$("gtarget").value,saved:0};if(await run(()=>store.put("goals",newId(),g)))e.target.reset()};
+
+function ready(msg){$("status").textContent=msg;document.querySelectorAll("button.main").forEach(b=>b.disabled=false);render()}
+function local(){
+const d={tx:{},goals:{},limits:{}};try{Object.assign(d,JSON.parse(localStorage.getItem("money")||"{}"))}catch(e){}
+const sync=()=>{tx=Object.entries(d.tx).map(([id,v])=>({...v,id}));goals=Object.entries(d.goals).map(([id,v])=>({...v,id}));limits=Object.entries(d.limits).map(([id,v])=>({...v,id}));let ok=true;try{localStorage.setItem("money",JSON.stringify(d))}catch(e){ok=false}render();if(!ok)$("status").textContent="This browser can't keep data. Entries will be lost on closing."};
+store={put:async(k,id,v)=>{d[k][id]=v;sync()},del:async(k,id)=>{delete d[k][id];sync()}};
+ready("Saved on this device. Back up regularly.");sync();
+}
+local();
+$("backup").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([localStorage.getItem("money")||'{"tx":{},"goals":{},"limits":{}}'],{type:"application/json"}));a.download="money-backup-"+today()+".json";a.click()};
+$("excel").onclick=()=>{
+// Quote every cell; stop text such as "=..." from running as a formula
+const q=x=>{x=String(x??"");if(/^[=+\-@\t\r]/.test(x))x="'"+x;return '"'+x.replace(/"/g,'""')+'"'};
+const types={in:"Income",out:"Expense",save:"Savings",inv:"Investment",move:"Transfer to personal"};
+const rows=[["Date","Account","Type","Category","Amount (INR)","Note"],...[...tx].sort((a,b)=>a.date.localeCompare(b.date)).map(t=>[t.date,t.acct==="c"?"Consultancy":"Personal",types[t.type],t.cat,t.amt,t.note])];
+if(goals.length)rows.push([],["Goal","Saved (INR)","Target (INR)"],...goals.map(g=>[g.name,g.saved,g.target]));
+const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+rows.map(r=>r.map(q).join(",")).join("\r\n")],{type:"text/csv"}));a.download="money-records-"+today()+".csv";a.click()};
+$("restore").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());
+const num=n=>typeof n==="number"&&isFinite(n),all=(o,ok)=>o&&typeof o==="object"&&Object.values(o).every(ok);
+if(!(all(d.tx,t=>num(t.amt)&&typeof t.date==="string"&&["in","out","move","save","inv"].includes(t.type))&&all(d.goals,g=>num(g.saved)&&num(g.target))&&all(d.limits,l=>num(l.limit))))throw 0;
+if(confirm("Replace everything in this app with the backup?")){localStorage.setItem("money",JSON.stringify(d));location.reload()}}
+catch(x){$("status").textContent="That file isn't a valid backup."}e.target.value=""};
+if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
